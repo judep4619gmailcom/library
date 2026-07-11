@@ -1,0 +1,433 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Library System</title>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/quagga/0.12.1/quagga.min.js"></script>
+
+<style>
+  :root {
+    --bg: #f5f5f5;
+    --fg: #000;
+    --card-bg: #fff;
+    --border: #ddd;
+    --table-header: #eee;
+  }
+  body.dark {
+    --bg: #121212;
+    --fg: #f5f5f5;
+    --card-bg: #1e1e1e;
+    --border: #333;
+    --table-header: #222;
+  }
+  body {
+    font-family: Arial, sans-serif;
+    background: var(--bg);
+    color: var(--fg);
+    margin: 20px;
+    transition: background 0.3s, color 0.3s;
+  }
+  .container {
+    max-width: 1100px;
+    margin: auto;
+    background: var(--card-bg);
+    padding: 20px;
+    border-radius: 8px;
+    box-shadow: 0 0 10px rgba(0,0,0,0.1);
+    transition: background 0.3s;
+  }
+  h1 { text-align: center; }
+  form, .top-bar, .toolbar { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 20px; }
+  input, select, button { padding: 8px; font-size: 14px; }
+  table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+  th, td { border: 1px solid var(--border); padding: 8px; }
+  th { background: var(--table-header); }
+  .status-in { color: #2e7d32; font-weight: bold; }
+  .status-out { color: #c62828; font-weight: bold; }
+  .actions button { margin-right: 5px; padding: 4px 8px; }
+  #loginBox {
+    max-width: 300px; margin: auto; padding: 20px; background: var(--card-bg);
+    border-radius: 8px; box-shadow: 0 0 10px rgba(0,0,0,0.1);
+  }
+  .stats { margin-top: 20px; padding: 10px; background: var(--table-header); border-radius: 6px; }
+  .stats h2 { margin-top: 0; }
+  .flex-row { display: flex; flex-wrap: wrap; gap: 20px; }
+  .flex-col { flex: 1 1 200px; }
+  #userPanel, #activityLogBox {
+    margin-top: 20px; padding: 10px; background: var(--table-header); border-radius: 6px;
+  }
+  #activityLog {
+    max-height: 150px; overflow-y: auto; background: var(--card-bg); padding: 8px; border-radius: 4px;
+    border: 1px solid var(--border); font-size: 13px;
+  }
+  .overdue { color: #ff5252; font-weight: bold; }
+  .cover-img { max-width: 60px; max-height: 80px; object-fit: cover; }
+</style>
+</head>
+<body>
+
+<div id="loginBox" style="display:none;">
+  <h2>Login</h2>
+  <input id="loginUser" placeholder="Username">
+  <input id="loginPass" type="password" placeholder="Password">
+  <button onclick="login()">Login</button>
+</div>
+
+<div class="container" id="app" style="display:none;">
+  <h1>Library Book Tracker</h1>
+  <p id="currentUserLabel"></p>
+
+  <div class="toolbar">
+    <input id="search" placeholder="Search books...">
+    <button onclick="downloadBackup()">Download Backup</button>
+    <input type="file" id="restoreFile" accept=".json">
+    <button onclick="restoreBackup()">Restore Backup</button>
+    <button onclick="scanBarcode()">Scan Barcode</button>
+    <button onclick="toggleDarkMode()">Toggle Dark Mode</button>
+    <button onclick="resetSystem()">System Reset</button>
+    <button onclick="logout()">Logout</button>
+  </div>
+
+  <form id="bookForm">
+    <input type="hidden" id="editIndex">
+    <input id="title" placeholder="Book Title" required>
+    <input id="author" placeholder="Author" required>
+    <input id="isbn" placeholder="ISBN / Barcode">
+    <input id="coverUrl" placeholder="Cover Image URL (optional)">
+    <input id="borrower" placeholder="Borrower Name (optional)">
+    <input id="dueDate" type="date" placeholder="Due Date (optional)">
+    <select id="category">
+      <option value="">Select Category</option>
+    </select>
+    <button type="button" onclick="addCategoryPrompt()">Add Category</button>
+    <button type="button" onclick="removeCategoryPrompt()">Remove Category</button>
+    <select id="status">
+      <option value="in">Checked In</option>
+      <option value="out">Checked Out</option>
+    </select>
+    <button type="submit">Save Book</button>
+    <button type="button" id="cancelEdit" style="display:none;">Cancel Edit</button>
+  </form>
+
+  <table>
+    <thead>
+      <tr>
+        <th>#</th><th>Cover</th><th>Title</th><th>Author</th><th>ISBN</th><th>Category</th>
+        <th>Status</th><th>Borrower</th><th>Due Date</th><th>Borrow Count</th><th>Actions</th>
+      </tr>
+    </thead>
+    <tbody id="booksTable"></tbody>
+  </table>
+
+  <div class="stats">
+    <h2>Statistics</h2>
+    <div class="flex-row">
+      <div class="flex-col">
+        <p><strong>Total Books:</strong> <span id="statTotalBooks">0</span></p>
+        <p><strong>Currently Checked Out:</strong> <span id="statCheckedOut">0</span></p>
+        <p><strong>Overdue Books:</strong> <span id="statOverdue">0</span></p>
+      </div>
+      <div class="flex-col">
+        <p><strong>Most Borrowed Book:</strong> <span id="statMostBorrowed">None</span></p>
+      </div>
+      <div class="flex-col">
+        <p><strong>Books per Category:</strong></p>
+        <ul id="statCategories"></ul>
+      </div>
+    </div>
+  </div>
+
+  <div id="userPanel" style="display:none;">
+    <h2>User Management (Admin)</h2>
+
+    <div class="toolbar">
+      <button onclick="exportUsers()">Export Users</button>
+      <input type="file" id="importUsersFile" accept=".json">
+      <button onclick="importUsers()">Import Users</button>
+    </div>
+
+    <form id="userForm" onsubmit="return false;">
+      <input id="newUsername" placeholder="New username" required>
+      <input id="newPassword" type="password" placeholder="New password" required>
+      <label>
+        <input type="checkbox" id="newIsAdmin"> Make Admin
+      </label>
+      <label>
+        <input type="checkbox" id="showPasswordToggle"> Show Password
+      </label>
+      <button type="button" id="addUserBtn">Add User</button>
+    </form>
+
+    <table>
+      <thead>
+        <tr><th>Username</th><th>Is Admin</th><th>Actions</th></tr>
+      </thead>
+      <tbody id="usersTable"></tbody>
+    </table>
+  </div>
+
+  <div id="activityLogBox">
+    <h2>Activity Log</h2>
+    <div id="activityLog"></div>
+  </div>
+</div>
+
+<div id="scanner" style="display:none; text-align:center;">
+  <h2>Scanning Barcode...</h2>
+  <div id="scannerArea" style="width:300px; height:200px; margin:auto;"></div>
+  <button onclick="stopScanner()">Stop Scanner</button>
+</div>
+
+<script>
+const ADMIN_USERNAME = "Adminforbooks";
+const ADMIN_PASSWORD = "Booksrus";
+
+let users = JSON.parse(localStorage.getItem("libraryUsers")) || [];
+let books = JSON.parse(localStorage.getItem("libraryBooks")) || [];
+let categories = JSON.parse(localStorage.getItem("libraryCategories")) || [
+  "Fiction","Non-Fiction","Children","Education","Comics","Other"
+];
+let currentUser = null;
+
+function logActivity(message) {
+  const log = document.getElementById("activityLog");
+  const time = new Date().toLocaleString();
+  const entry = document.createElement("div");
+  entry.textContent = `[${time}] ${message}`;
+  log.prepend(entry);
+}
+
+function ensureAdminExists() {
+  if (!users.some(u => u.username === ADMIN_USERNAME)) {
+    users.push({ username: ADMIN_USERNAME, password: ADMIN_PASSWORD, isAdmin: true });
+    saveUsers();
+    logActivity("Admin account created");
+  }
+}
+ensureAdminExists();
+
+function saveUsers() {
+  localStorage.setItem("libraryUsers", JSON.stringify(users));
+}
+
+function saveBooks() {
+  localStorage.setItem("libraryBooks", JSON.stringify(books));
+}
+
+function saveCategories() {
+  localStorage.setItem("libraryCategories", JSON.stringify(categories));
+}
+
+function populateCategories() {
+  const sel = document.getElementById("category");
+  sel.innerHTML = '<option value="">Select Category</option>';
+  categories.forEach(cat => {
+    const opt = document.createElement("option");
+    opt.value = cat;
+    opt.textContent = cat;
+    sel.appendChild(opt);
+  });
+}
+populateCategories();
+
+function checkLogin() {
+  const storedUser = localStorage.getItem("currentUser");
+  if (storedUser) {
+    currentUser = JSON.parse(storedUser);
+    document.getElementById("loginBox").style.display = "none";
+    document.getElementById("app").style.display = "block";
+    document.getElementById("currentUserLabel").textContent =
+      "Logged in as: " + currentUser.username + (currentUser.isAdmin ? " (Admin)" : "");
+    if (currentUser.isAdmin) {
+      document.getElementById("userPanel").style.display = "block";
+      renderUsers();
+    } else {
+      document.getElementById("userPanel").style.display = "none";
+    }
+    logActivity(`User logged in: ${currentUser.username}`);
+  } else {
+    document.getElementById("loginBox").style.display = "block";
+  }
+}
+checkLogin();
+
+function login() {
+  const u = document.getElementById("loginUser").value;
+  const p = document.getElementById("loginPass").value;
+  const found = users.find(user => user.username === u && user.password === p);
+  if (found) {
+    currentUser = found;
+    localStorage.setItem("currentUser", JSON.stringify(currentUser));
+    location.reload();
+  } else {
+    alert("Wrong username or password");
+  }
+}
+
+function logout() {
+  if (currentUser) logActivity(`User logged out: ${currentUser.username}`);
+  localStorage.removeItem("currentUser");
+  currentUser = null;
+  location.reload();
+}
+
+document.getElementById("showPasswordToggle").addEventListener("change", function() {
+  const pwd = document.getElementById("newPassword");
+  pwd.type = this.checked ? "text" : "password";
+});
+
+document.getElementById("addUserBtn").onclick = function () {
+  const username = document.getElementById("newUsername").value.trim();
+  const password = document.getElementById("newPassword").value.trim();
+  const isAdmin = document.getElementById("newIsAdmin").checked;
+
+  if (!username || !password) {
+    alert("Please enter a username and password");
+    return;
+  }
+  if (users.some(u => u.username === username)) {
+    alert("User already exists");
+    return;
+  }
+
+  users.push({ username, password, isAdmin });
+  saveUsers();
+  renderUsers();
+  logActivity(`User created: ${username} (Admin: ${isAdmin ? "Yes" : "No"})`);
+
+  document.getElementById("newUsername").value = "";
+  document.getElementById("newPassword").value = "";
+  document.getElementById("newIsAdmin").checked = false;
+};
+
+const usersTable = document.getElementById("usersTable");
+
+function renderUsers() {
+  usersTable.innerHTML = "";
+  users.forEach((u, index) => {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td>${u.username}</td>
+      <td>${u.isAdmin ? "Yes" : "No"}</td>
+      <td>
+        <button onclick="editUser(${index})">Edit</button>
+        ${u.username === ADMIN_USERNAME ? "" : `<button onclick="deleteUser(${index})">Delete</button>`}
+      </td>
+    `;
+    usersTable.appendChild(tr);
+  });
+}
+
+function editUser(index) {
+  const u = users[index];
+  const newName = prompt("Edit username:", u.username);
+  if (!newName) return;
+  const newPass = prompt("Edit password:", u.password);
+  if (!newPass) return;
+  const makeAdmin = confirm("Should this user be admin?");
+  users[index] = { username: newName, password: newPass, isAdmin: makeAdmin };
+  saveUsers();
+  renderUsers();
+  logActivity(`User edited: ${newName} (Admin: ${makeAdmin ? "Yes" : "No"})`);
+}
+
+function deleteUser(index) {
+  if (users[index].username === ADMIN_USERNAME) {
+    alert("Cannot delete main admin");
+    return;
+  }
+  if (confirm("Delete this user?")) {
+    const name = users[index].username;
+    users.splice(index, 1);
+    saveUsers();
+    renderUsers();
+    logActivity(`User deleted: ${name}`);
+  }
+}
+
+function exportUsers() {
+  const data = JSON.stringify(users, null, 2);
+  const blob = new Blob([data], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "users_export.json";
+  a.click();
+  logActivity("Users exported");
+}
+
+function importUsers() {
+  const fileInput = document.getElementById("importUsersFile");
+  if (!fileInput.files.length) {
+    alert("Select a JSON file first");
+    return;
+  }
+  const file = fileInput.files[0];
+  const reader = new FileReader();
+  reader.onload = function(e) {
+    try {
+      const imported = JSON.parse(e.target.result);
+      if (!Array.isArray(imported)) throw new Error("Invalid format");
+      users = imported;
+      ensureAdminExists();
+      saveUsers();
+      renderUsers();
+      logActivity("Users imported from file");
+    } catch (err) {
+      alert("Failed to import users: " + err.message);
+    }
+  };
+  reader.readAsText(file);
+}
+
+/* BOOKS */
+const booksTable = document.getElementById("booksTable");
+const bookForm = document.getElementById("bookForm");
+const cancelEditBtn = document.getElementById("cancelEdit");
+
+function renderBooks() {
+  const search = document.getElementById("search").value.toLowerCase();
+  booksTable.innerHTML = "";
+  books
+    .filter(b =>
+      b.title.toLowerCase().includes(search) ||
+      b.author.toLowerCase().includes(search) ||
+      (b.isbn || "").toLowerCase().includes(search) ||
+      (b.category || "").toLowerCase().includes(search) ||
+      (b.borrower || "").toLowerCase().includes(search)
+    )
+    .forEach((book, index) => {
+      const isOverdue = book.dueDate && book.status === "out" &&
+        new Date(book.dueDate) < new Date();
+      const row = document.createElement("tr");
+      row.innerHTML = `
+        <td>${index + 1}</td>
+        <td>${book.coverUrl ? `<img src="${book.coverUrl}" class="cover-img">` : ""}</td>
+        <td>${book.title}</td>
+        <td>${book.author}</td>
+        <td>${book.isbn || ""}</td>
+        <td>${book.category || ""}</td>
+        <td class="${book.status === "in" ? "status-in" : "status-out"}">
+          ${book.status === "in" ? "Checked In" : "Checked Out"}
+        </td>
+        <td>${book.borrower || ""}</td>
+        <td class="${isOverdue ? "overdue" : ""}">${book.dueDate || ""}</td>
+        <td>${book.borrowCount || 0}</td>
+        <td>
+          <button onclick="toggleStatus(${index})">
+            ${book.status === "in" ? "Check Out" : "Check In"}
+          </button>
+          <button onclick="editBook(${index})">Edit</button>
+          <button onclick="deleteBook(${index})">Delete</button>
+        </td>
+      `;
+      booksTable.appendChild(row);
+    });
+  updateStats();
+}
+
+bookForm.addEventListener("submit", e => {
+  e.preventDefault();
+  const title = document.getElementById("title").value.trim();
+  const author = document.getElementById("author").value.trim
